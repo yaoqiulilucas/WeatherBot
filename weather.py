@@ -1,11 +1,12 @@
 import os
 import sys
 import re
+import random
 import requests
 import cnlunar
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from chinese_calendar import is_workday
 
@@ -43,6 +44,107 @@ FLAGS = {
     "意大利": "🇮🇹",
 }
 
+TITLES = [
+    "早上好，今天也慢慢来",
+    "新的一天，愿你诸事顺意",
+    "带着好心情，开启今天",
+    "早安，给今天一个好开头",
+    "今天也要照顾好自己",
+    "愿今天的忙碌都有回响",
+    "新的一天，记得先吃早餐",
+    "愿你今天从容又顺利",
+    "早安，把日子过得有声有色",
+    "今天，也有值得期待的小事",
+    "咖啡就位，准备开工",
+    "今日营业，快乐随行",
+    "上班打卡，生活继续",
+    "早安，开工啦",
+    "新的一天，正式上线",
+    "今日开工指南已送达",
+    "准备就绪，开启今日份工作",
+    "开工之前，先接收一份早安",
+    "今天的故事，从这里开始",
+    "今日份状态，正在加载",
+    "人已到岗，灵魂加载中",
+    "今日份打工模式已开启",
+    "开工啦，先把状态调成在线",
+    "电脑开机，快乐别关机",
+    "今日目标：顺利开工，准点收工",
+    "先喝口水，再面对待办",
+    "今天的待办，咱们一件件来",
+    "上班归上班，早餐不能省",
+    "脑袋开机中，请稍候",
+    "今日已上线，元气缓冲中",
+    "开工大吉，今天少点波折",
+    "愿今天的任务都顺利收尾",
+    "今日好运正在派送",
+    "早安，愿今天惊喜多一点",
+    "把好运带上，一起开工",
+    "愿今天的消息都是好消息",
+    "新的一天，顺顺利利",
+    "开工接好运，平安又顺心",
+    "今天，也给自己一点掌声",
+    "愿今天有进展，也有好心情",
+    "不急不慌，开始今天",
+    "先做好一件小事",
+    "带着一点期待，开始新一天",
+    "一步一步，今天也算数",
+    "保持节奏，把今天过踏实",
+    "给今天一点耐心和热情",
+    "元气不必满格，开始就很好",
+    "把心情放晴，准备出发",
+    "早安，愿努力与快乐同行",
+    "今日开工，记得劳逸结合",
+]
+
+TITLE_EMOJIS = [
+    "☀️", "🌤️", "🌅", "🌈", "☕", "🍵", "🥐", "🍞",
+    "🍀", "🌱", "🌿", "🌻", "🌼", "✨", "💫", "🚀",
+    "💼", "🧋", "🎯", "🔋", "🧭", "🎈", "🪄", "🐣",
+]
+
+
+def daily_title(now):
+    """
+    按日期随机轮换：
+    1. 每个周期包含全部50条标题。
+    2. 避开最近14个自然日的标题。
+    3. 同一天重跑保持一致。
+    4. 不依赖本地记录，适合GitHub Actions。
+    """
+    day_index = (now.date() - date(2000, 1, 1)).days
+    block, offset = divmod(day_index, len(TITLES))
+
+    previous_tail = set()
+    order = []
+
+    for index in range(block + 1):
+        order = list(TITLES)
+        random.Random(
+            f"morning-title-v1:{index}"
+        ).shuffle(order)
+
+        # 新周期前14天，避开上一周期最后14天的标题。
+        prefix = [
+            title for title in order
+            if title not in previous_tail
+        ][:14]
+
+        prefix_set = set(prefix)
+
+        order = prefix + [
+            title for title in order
+            if title not in prefix_set
+        ]
+
+        previous_tail = set(order[-14:])
+
+    emoji = random.Random(
+        f"morning-emoji-v1:{now.date().isoformat()}"
+    ).choice(TITLE_EMOJIS)
+
+    return f"{emoji} {order[offset]}"
+
 
 def short_text(value, limit):
     text = re.sub(r"<[^>]*>", "", str(value or ""))
@@ -55,7 +157,7 @@ def short_text(value, limit):
 
 
 def get_history_today(today):
-    """获取当天历史事件，最多两条；失败时不影响天气推送。"""
+    """获取当天历史事件，最多两条，只展示年份与事件标题。"""
     try:
         response = requests.get(
             HISTORY_URL,
@@ -64,7 +166,10 @@ def get_history_today(today):
         response.raise_for_status()
         payload = response.json()
 
-        if not isinstance(payload, dict) or payload.get("code") != 200:
+        if (
+            not isinstance(payload, dict)
+            or payload.get("code") != 200
+        ):
             print("历史事件接口返回异常，跳过历史内容")
             return []
 
@@ -95,16 +200,17 @@ def get_history_today(today):
             year = short_text(item.get("year"), 12)
             title = short_text(item.get("title"), 70)
 
-            if not year or not title or (year, title) in seen:
+            if not year or not title:
+                continue
+
+            if (year, title) in seen:
                 continue
 
             seen.add((year, title))
+
             events.append({
                 "year": year,
                 "title": title,
-                "description": short_text(
-                    item.get("description"), 65
-                ),
             })
 
             if len(events) == 2:
@@ -113,17 +219,22 @@ def get_history_today(today):
         return events
 
     except (requests.RequestException, ValueError, TypeError):
-        print("历史事件获取失败，跳过历史内容")
+        print("历史事件获取失败，继续推送天气")
         return []
 
 
 def get_almanac(today):
     try:
         lunar = cnlunar.Lunar(
-            datetime(today.year, today.month, today.day)
+            datetime(
+                today.year,
+                today.month,
+                today.day,
+            )
         )
 
         month = lunar.lunarMonthCn.rstrip("大小")
+
         lunar_str = (
             f"{lunar.year8Char}年"
             f"{month}{lunar.lunarDayCn}"
@@ -170,6 +281,7 @@ def get_weather(city):
             and isinstance(payload.get("now"), dict)
         ):
             weather = payload["now"]
+
         else:
             code = (
                 payload.get("code")
@@ -181,7 +293,10 @@ def get_weather(city):
     except (requests.RequestException, ValueError, TypeError):
         print(f"{city['name']}天气获取失败")
 
-    return {**city, "weather": weather}
+    return {
+        **city,
+        "weather": weather,
+    }
 
 
 def weather_emoji(condition):
@@ -216,24 +331,33 @@ def weather_emoji(condition):
 
 def weather_line(city):
     flag = FLAGS.get(city["country"], "🌍")
-    label = f"{flag} **{city['name']} / {city['country']}**"
+
+    label = (
+        f"{flag} "
+        f"**{city['name']} / {city['country']}**"
+    )
 
     weather = city.get("weather")
 
     if not weather:
-        return f"{label}　🌡️ 暂缺　**—°C**"
+        return f"{label}　🌡️ 暂缺　—°C"
 
-    condition = short_text(weather.get("text"), 16) or "未知"
+    condition = (
+        short_text(weather.get("text"), 16)
+        or "未知"
+    )
 
     temperature = weather.get("temp")
+
     if temperature in (None, ""):
         temperature = "—"
 
     emoji = weather_emoji(condition)
 
+    # 一座城市一行，温度不加粗。
     return (
         f"{label}　{emoji} {condition}"
-        f"　**{temperature}°C**"
+        f"　{temperature}°C"
     )
 
 
@@ -249,7 +373,8 @@ def build_card(cities_data, almanac, history_events, now):
         )
 
         lines[0] += (
-            f"　农历 {almanac['lunarStr']}{solar_str}"
+            f"　农历 {almanac['lunarStr']}"
+            f"{solar_str}"
         )
 
         lines.extend([
@@ -259,21 +384,28 @@ def build_card(cities_data, almanac, history_events, now):
 
     intro = "\n".join(lines)
 
-    # 宜忌下方空一行，直接展示两条历史事件。
-    # 不添加历史栏目小标题或来源链接。
+    history_lines = []
+
     for event in history_events[:2]:
         year = str(event["year"])
-        year_text = year if year.endswith("年") else year + "年"
 
-        block = f"**{year_text}｜{event['title']}**"
+        year_text = (
+            year
+            if year.endswith("年")
+            else year + "年"
+        )
 
-        if event.get("description"):
-            block += "\n" + event["description"]
+        history_lines.append(
+            f"**{year_text}｜{event['title']}**"
+        )
 
-        intro += "\n\n" + block
+    if history_lines:
+        # 宜忌下方空一行，两条历史之间不空行。
+        intro += "\n\n" + "\n".join(history_lines)
 
     weather_text = "\n".join(
-        weather_line(city) for city in cities_data
+        weather_line(city)
+        for city in cities_data
     )
 
     return {
@@ -285,7 +417,7 @@ def build_card(cities_data, almanac, history_events, now):
             "header": {
                 "title": {
                     "tag": "plain_text",
-                    "content": "🌍 每日天气 & 黄历播报",
+                    "content": daily_title(now),
                 },
                 "template": "blue",
             },
@@ -297,7 +429,9 @@ def build_card(cities_data, almanac, history_events, now):
                         "content": intro,
                     },
                 },
-                {"tag": "hr"},
+                {
+                    "tag": "hr",
+                },
                 {
                     "tag": "div",
                     "text": {
@@ -335,12 +469,17 @@ def send_to_feishu(card):
         print("飞书早间播报推送成功")
 
     except (requests.RequestException, ValueError):
-        print("飞书推送失败，请检查网络、Webhook或机器人设置")
+        print(
+            "飞书推送失败，请检查网络、"
+            "Webhook或机器人设置"
+        )
         sys.exit(1)
 
 
 def main():
-    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    now = datetime.now(
+        ZoneInfo("Asia/Shanghai")
+    )
 
     if not is_workday(now.date()):
         print("今日非工作日，跳过推送")
@@ -350,9 +489,11 @@ def main():
         print("错误：未找到 QWEATHER_KEY")
         sys.exit(1)
 
-    # 并发查询，最终按 CITIES 中的顺序展示。
+    # 并发查询，最终按 CITIES 的顺序展示。
     with ThreadPoolExecutor(max_workers=4) as pool:
-        cities_data = list(pool.map(get_weather, CITIES))
+        cities_data = list(
+            pool.map(get_weather, CITIES)
+        )
 
     almanac = get_almanac(now)
     history_events = get_history_today(now.date())
