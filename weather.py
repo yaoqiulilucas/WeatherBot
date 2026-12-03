@@ -1,6 +1,3 @@
-完整替换 `weather.py` 即可，继续使用原来的 `QWEATHER_KEY`。也可以直接[下载完整代码](/Users/lucas/Codex/WeatherBot-update/weather.py)。
-
-```python
 import os
 import sys
 import re
@@ -373,4 +370,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-```
